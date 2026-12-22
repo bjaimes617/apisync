@@ -1,0 +1,17 @@
+[Unit]
+Description=APISync - recolector de endpoints JSON hacia PostgreSQL
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/apisync
+Environment=APISYNC_CONFIG=/opt/apisync/config.yaml
+Environment=PYTHONPATH=/opt/apisync
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/apisync/venv/bin/python -m apisync daemon
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,99 @@
+# Ejemplo completo de configuraciÃ³n (referencia). El archivo real es /opt/apisync/config.yaml
+# Los valores "${VAR}" se leen de /opt/apisync/.env o de variables de entorno.
+
+settings:
+  timezone: America/Caracas   # zona para expresiones cron
+  workers: 8                  # endpoints que pueden ejecutarse en paralelo
+  run_on_start: true          # al iniciar el daemon, ejecuta una vez cada endpoint con interval
+  log_level: INFO
+  log_file: /var/log/apisync.log
+
+systems:
+  # ---------------------------------------------------------------- demo pÃºblica
+  demo:
+    base_url: https://jsonplaceholder.typicode.com
+    auth: {type: none}
+    database: {host: localhost, port: 5432, dbname: apisync_demo, user: postgres, password: "${PG_PASSWORD}", schema: public}
+    endpoints:
+      usuarios:
+        path: /users
+        table: usuarios
+        primary_key: [id]       # upsert: actualiza si ya existe
+        interval: 15m
+
+  # ---------------------------------------------------------------- ejemplo real
+  erp:
+    base_url: https://erp.miempresa.com/api
+    timeout: 60
+    verify_ssl: true
+    headers: {X-Empresa: "01"}            # cabeceras fijas opcionales
+    auth:
+      type: token_login                   # login con usuario/clave que devuelve token
+      url: /auth/login
+      body: {username: integracion, password: "${ERP_PASS}"}
+      token_path: data.token
+      expires_in_path: data.expires_in    # opcional (si no, ttl: 3000)
+      # header: Authorization
+      # prefix: "Bearer "
+    # Otros tipos:
+    #   {type: bearer, token: "${ERP_TOKEN}"}
+    #   {type: basic, username: u, password: "${P}"}
+    #   {type: api_key, name: X-API-Key, value: "${KEY}", in: header}   # in: header|query
+    #   {type: headers, headers: {X-Token: abc, X-Client: 1}}
+    #   {type: oauth2_client_credentials, token_url: /oauth/token, client_id: x, client_secret: "${S}", scope: read}
+    database: {host: 127.0.0.1, port: 5432, dbname: erp_datos, user: apisync, password: "${PG_PASSWORD}", schema: erp}
+    endpoints:
+      facturas:
+        path: /v1/facturas
+        method: GET
+        params: {desde: "{last_success_date}", estado: todas}   # placeholders dinÃ¡micos
+        data_path: data.items        # dÃ³nde estÃ¡ la lista dentro del JSON
+        table: facturas
+        primary_key: [numero]        # o varias: [serie, numero] ; anidadas: [cliente.id]
+        mode: upsert                 # append | upsert | replace (borra y recarga)
+        cron: "*/30 * * * *"         # o interval: 30m
+        pagination:
+          type: page                 # none | page | offset | next_url | cursor
+          param: page
+          size_param: per_page
+          size: 200
+          max_pages: 500
+        flatten_depth: 5             # niveles de objetos anidados a convertir en columnas
+        store_raw: true              # guarda el JSON original en _api_raw
+        enabled: true
+      inventario:
+        path: /v1/inventario/consulta
+        method: POST
+        body: {almacen: "A1", fecha: "{today}"}
+        data_path: result
+        table: inventario
+        mode: replace
+        interval: 1h
+      productos:
+        path: /v1/productos
+        primary_key: [id]
+        mode: upsert
+        incremental:
+          column: updated_at        # guarda watermark del último valor procesado
+          param: updated_since      # envía el watermark en cada petición
+          # stop_on_old: true       # detiene paginación si la API devuelve orden descendente
+        interval: 10m
+
+  # ---------------------------------------------------------------- base de datos completa
+  erp_db:
+    type: database
+    source_database:
+      engine: postgres              # postgres | sqlite | mysql
+      host: 127.0.0.1
+      port: 5432
+      dbname: erp_origen
+      user: postgres
+      password: "${PG_PASSWORD}"
+      schema: public                # o "*" para todos los esquemas
+      # path: /ruta/a/datos.sqlite  (solo para engine: sqlite)
+    database: {host: 127.0.0.1, port: 5432, dbname: erp_datos, user: postgres, password: "${PG_PASSWORD}", schema: erp_replica}
+    sync:
+      interval: 15m                 # o cron: "*/15 * * * *"
+      batch_size: 2000
+      # include_tables: [clientes, facturas*]
+      # exclude_tables: [tmp_*]
